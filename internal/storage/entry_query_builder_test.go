@@ -36,6 +36,9 @@ func TestEntryQuerySortingColumns(t *testing.T) {
 					column := test.qualifiedColumn
 					if !idsOnly {
 						column = `"` + test.column + `"`
+						if test.column == "id" {
+							column = `e."id"`
+						}
 					}
 					want := " ORDER BY " + column + " " + strings.ToUpper(direction)
 					if got != want {
@@ -76,7 +79,7 @@ func TestEntryQuerySortingDirections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := ` ORDER BY "id" ASC`
+			want := ` ORDER BY e."id" ASC`
 			if test.wantDirection != "" {
 				want += `, "title" ` + test.wantDirection
 			}
@@ -114,14 +117,16 @@ func TestEntryQuerySortingPreservesSearchPriority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				prefix := ""
+				titleColumn := `"title"`
+				idColumn := `e."id"`
 				if idsOnly {
-					prefix = `"e".`
+					titleColumn = `"e"."title"`
+					idColumn = `"e"."id"`
 				}
 				want := " ORDER BY " + strings.Join([]string{
 					rank,
-					prefix + `"title" ` + sqlDirection,
-					prefix + `"id" ` + sqlDirection,
+					titleColumn + " " + sqlDirection,
+					idColumn + " " + sqlDirection,
 				}, ", ") + " LIMIT 25 OFFSET 50"
 				if got != want {
 					t.Fatalf("IDs only=%t: got %q, want %q", idsOnly, got, want)

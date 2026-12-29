@@ -611,9 +611,13 @@ func (e *EntryQueryBuilder) buildSorting(entryIDsOnly bool) (string, error) {
 			default:
 				return "", fmt.Errorf("store: invalid entry ID sorting column: %q", sorting.column)
 			}
-		} else if sorting.column == "language" {
-			// e.language and f.language share an output column name in SQLite.
-			column = "e." + column
+		} else {
+			// SQLite raises "ambiguous column name" when ORDER BY uses an
+			// unqualified column shared by the joined tables (id, language, ...).
+			switch sorting.column {
+			case "id", "language":
+				column = "e." + column
+			}
 		}
 		sortExpressions = append(sortExpressions, column+" "+sorting.direction)
 	}
