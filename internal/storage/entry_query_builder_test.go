@@ -36,8 +36,8 @@ func TestEntryQuerySortingColumns(t *testing.T) {
 					column := test.qualifiedColumn
 					if !idsOnly {
 						column = `"` + test.column + `"`
-						if test.column == "id" {
-							column = `e."id"`
+						if test.column == "id" || test.column == "title" {
+							column = `e."` + test.column + `"`
 						}
 					}
 					want := " ORDER BY " + column + " " + strings.ToUpper(direction)
@@ -81,7 +81,7 @@ func TestEntryQuerySortingDirections(t *testing.T) {
 			}
 			want := ` ORDER BY e."id" ASC`
 			if test.wantDirection != "" {
-				want += `, "title" ` + test.wantDirection
+				want += `, e."title" ` + test.wantDirection
 			}
 			if got != want {
 				t.Fatalf("Got %q, want %q", got, want)
@@ -117,7 +117,7 @@ func TestEntryQuerySortingPreservesSearchPriority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				titleColumn := `"title"`
+				titleColumn := `e."title"`
 				idColumn := `e."id"`
 				if idsOnly {
 					titleColumn = `"e"."title"`

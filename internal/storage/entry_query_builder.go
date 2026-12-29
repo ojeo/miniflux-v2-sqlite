@@ -613,9 +613,9 @@ func (e *EntryQueryBuilder) buildSorting(entryIDsOnly bool) (string, error) {
 			}
 		} else {
 			// SQLite raises "ambiguous column name" when ORDER BY uses an
-			// unqualified column shared by the joined tables (id, language, ...).
+			// unqualified column shared by the joined tables (id, title, language).
 			switch sorting.column {
-			case "id", "language":
+			case "id", "title", "language":
 				column = "e." + column
 			}
 		}
