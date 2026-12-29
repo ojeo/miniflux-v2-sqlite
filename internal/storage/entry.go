@@ -34,6 +34,9 @@ func inClauseInt64(start int, ids []int64) (string, []any) {
 	return strings.Join(placeholders, ", "), args
 }
 
+// ErrEntryNotFound is returned when the entry does not exist or belongs to another user.
+var ErrEntryNotFound = errors.New(`store: entry not found`)
+
 // CountAllEntries returns the number of entries for each status in the database.
 func (s *Storage) CountAllEntries() (map[string]int64, error) {
 	rows, err := s.reader().Query(`SELECT status, count(*) FROM entries GROUP BY status`)
@@ -201,11 +204,19 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 			language=?11,
 			changed_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
 		WHERE
-			user_id=?7 AND feed_id=?8 AND hash=?9
-		RETURNING
-			id
+			user_id=?7 AND feed_id=?8 AND hash=?9 AND
+			(
+				title IS DISTINCT FROM ?1 OR
+				url IS DISTINCT FROM ?2 OR
+				comments_url IS DISTINCT FROM ?3 OR
+				content IS DISTINCT FROM ?4 OR
+				author IS DISTINCT FROM ?5 OR
+				reading_time IS DISTINCT FROM ?6 OR
+				tags IS DISTINCT FROM ?10 OR
+				language IS DISTINCT FROM ?11
+			)
 	`
-	err := tx.QueryRow(
+	_, err := tx.Exec(
 		query,
 		entry.Title,
 		entry.URL,
@@ -218,7 +229,7 @@ func (s *Storage) updateEntry(tx *sql.Tx, entry *model.Entry) error {
 		entry.Hash,
 		model.TagsValue(entry.Tags),
 		entry.Language,
-	).Scan(&entry.ID)
+	)
 	if err != nil {
 		return fmt.Errorf(`store: unable to update entry %q: %v`, entry.URL, err)
 	}
@@ -401,14 +412,15 @@ func (s *Storage) RefreshFeedEntries(userID, feedID int64, entries model.Entries
 		entry.UserID = userID
 		entry.FeedID = feedID
 
-		entryExists, entryErr := s.entryExists(tx, entry)
+		entryID, entryErr := s.getEntryIDByHash(tx, entry.FeedID, entry.Hash)
 		if entryErr != nil {
 			rollbackBatch()
 			return nil, entryErr
 		}
 
-		if entryExists {
+		if entryID > 0 {
 			if updateExistingEntries {
+				entry.ID = entryID
 				if entryErr = s.updateEntry(tx, entry); entryErr != nil {
 					rollbackBatch()
 					return nil, entryErr
@@ -618,7 +630,7 @@ func (s *Storage) ToggleStarred(userID int64, entryID int64) error {
 	}
 
 	if count == 0 {
-		return errors.New(`store: nothing has been updated`)
+		return ErrEntryNotFound
 	}
 
 	return nil
@@ -844,36 +856,62 @@ func (s *Storage) MarkCategoryAsRead(userID, categoryID int64, before time.Time)
 	return nil
 }
 
-// EntryShareCode returns the share code of the provided entry.
-// It generates a new one if not already defined.
-func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string, err error) {
-	query := `SELECT share_code FROM entries WHERE user_id=?1 AND id=?2`
-	err = s.db.QueryRow(query, userID, entryID).Scan(&shareCode)
-	if err != nil {
-		err = fmt.Errorf(`store: unable to get share code for entry #%d: %v`, entryID, err)
+// EntryShareCode returns the entry share code, generating one if needed, and whether it was created.
+func (s *Storage) EntryShareCode(userID int64, entryID int64) (shareCode string, created bool, err error) {
+	// A single statement keeps concurrent calls from overwriting each other's code.
+	query := `
+		UPDATE
+			entries
+		SET
+			share_code = CASE WHEN share_code = '' THEN ?1 ELSE share_code END,
+			changed_at = CASE WHEN share_code = '' THEN strftime('%Y-%m-%dT%H:%M:%SZ','now') ELSE changed_at END
+		WHERE
+			user_id=?2 AND
+			id=?3
+		RETURNING
+			share_code
+	`
+	newShareCode := crypto.GenerateRandomStringHex(20)
+	err = s.db.QueryRow(query, newShareCode, userID, entryID).Scan(&shareCode)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrEntryNotFound
+		return
+	} else if err != nil {
+		err = fmt.Errorf(`store: unable to set share code for entry #%d: %v`, entryID, err)
 		return
 	}
 
-	if shareCode == "" {
-		shareCode = crypto.GenerateRandomStringHex(20)
-
-		query = `UPDATE entries SET share_code = ?1 WHERE user_id=?2 AND id=?3`
-		_, err = s.db.Exec(query, shareCode, userID, entryID)
-		if err != nil {
-			err = fmt.Errorf(`store: unable to set share code for entry #%d: %v`, entryID, err)
-			return
-		}
-	}
-
+	created = shareCode == newShareCode
 	return
 }
 
 // UnshareEntry removes the share code for the given entry.
 func (s *Storage) UnshareEntry(userID int64, entryID int64) (err error) {
-	query := `UPDATE entries SET share_code='' WHERE user_id=?1 AND id=?2`
-	_, err = s.db.Exec(query, userID, entryID)
+	query := `
+		UPDATE
+			entries
+		SET
+			share_code = '',
+			changed_at = CASE WHEN share_code <> '' THEN strftime('%Y-%m-%dT%H:%M:%SZ','now') ELSE changed_at END
+		WHERE
+			user_id=?1 AND
+			id=?2
+	`
+	result, err := s.db.Exec(query, userID, entryID)
 	if err != nil {
 		err = fmt.Errorf(`store: unable to remove share code for entry #%d: %v`, entryID, err)
+		return
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		err = fmt.Errorf(`store: unable to remove share code for entry #%d: %v`, entryID, err)
+		return
+	}
+
+	if count == 0 {
+		err = ErrEntryNotFound
+		return
 	}
 	return
 }

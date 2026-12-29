@@ -135,11 +135,17 @@ func NewConfigOptions() *configOptions {
 				parsedDuration: time.Hour * 24 * 60,
 				rawValue:       "60",
 				valueType:      dayType,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, -1)
+				},
 			},
 			"CLEANUP_ARCHIVE_UNREAD_DAYS": {
 				parsedDuration: time.Hour * 24 * 180,
 				rawValue:       "180",
 				valueType:      dayType,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, -1)
+				},
 			},
 			"CLEANUP_FREQUENCY_HOURS": {
 				parsedDuration: time.Hour * 24,
@@ -149,20 +155,23 @@ func NewConfigOptions() *configOptions {
 					return validateGreaterOrEqualThan(rawValue, 1)
 				},
 			},
-		"CLEANUP_REMOVE_SESSIONS_DAYS": {
-			parsedDuration: time.Hour * 24 * 30,
-			rawValue:       "30",
-			valueType:      dayType,
-		},
-		"CLEANUP_VACUUM_FREELIST_PCT": {
-			parsedIntValue: 10,
-			rawValue:       "10",
-			valueType:      intType,
-			validator: func(rawValue string) error {
-				return validateRange(rawValue, 0, 100)
+			"CLEANUP_REMOVE_SESSIONS_DAYS": {
+				parsedDuration: time.Hour * 24 * 30,
+				rawValue:       "30",
+				valueType:      dayType,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, 1)
+				},
 			},
-		},
-		"CREATE_ADMIN": {
+			"CLEANUP_VACUUM_FREELIST_PCT": {
+				parsedIntValue: 10,
+				rawValue:       "10",
+				valueType:      intType,
+				validator: func(rawValue string) error {
+					return validateRange(rawValue, 0, 100)
+				},
+			},
+			"CREATE_ADMIN": {
 				parsedBoolValue: false,
 				rawValue:        "0",
 				valueType:       boolType,
@@ -335,6 +344,14 @@ func NewConfigOptions() *configOptions {
 				rawValue:          "",
 				valueType:         stringType,
 			},
+			"HTTP_SERVER_MAX_BODY_SIZE": {
+				parsedInt64Value: 15,
+				rawValue:         "15",
+				valueType:        int64Type,
+				validator: func(rawValue string) error {
+					return validateGreaterOrEqualThan(rawValue, 1)
+				},
+			},
 			"HTTP_SERVER_TIMEOUT": {
 				parsedDuration: 300 * time.Second,
 				rawValue:       "300",
@@ -407,6 +424,12 @@ func NewConfigOptions() *configOptions {
 			"MEDIA_PROXY_CUSTOM_URL": {
 				rawValue:  "",
 				valueType: urlType,
+			},
+			"MEDIA_PROXY_HTTP_CLIENT_PROXY": {
+				parsedURLValue: nil,
+				rawValue:       "",
+				valueType:      urlType,
+				secret:         true,
 			},
 			"MEDIA_PROXY_HTTP_CLIENT_TIMEOUT": {
 				parsedDuration: 120 * time.Second,
@@ -866,7 +889,7 @@ func (c *configOptions) HasMaintenanceMode() bool {
 }
 
 func (c *configOptions) HasMetricsCollector() bool {
-	return c.options["METRICS_COLLECTOR"].parsedBoolValue
+	return metricsSupported && c.MetricsCollector()
 }
 
 func (c *configOptions) HasSchedulerService() bool {
@@ -898,6 +921,10 @@ func (c *configOptions) HTTPClientUserAgent() string {
 		return c.options["HTTP_CLIENT_USER_AGENT"].parsedStringValue
 	}
 	return defaultHTTPClientUserAgent
+}
+
+func (c *configOptions) HTTPServerMaxBodySize() int64 {
+	return c.options["HTTP_SERVER_MAX_BODY_SIZE"].parsedInt64Value * 1024 * 1024
 }
 
 func (c *configOptions) HTTPServerTimeout() time.Duration {
@@ -973,6 +1000,10 @@ func (c *configOptions) MaintenanceMode() bool {
 
 func (c *configOptions) MediaCustomProxyURL() *url.URL {
 	return c.options["MEDIA_PROXY_CUSTOM_URL"].parsedURLValue
+}
+
+func (c *configOptions) MediaProxyHTTPClientProxyURL() *url.URL {
+	return c.options["MEDIA_PROXY_HTTP_CLIENT_PROXY"].parsedURLValue
 }
 
 func (c *configOptions) MediaProxyHTTPClientTimeout() time.Duration {

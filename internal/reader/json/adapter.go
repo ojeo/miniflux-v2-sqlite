@@ -114,13 +114,14 @@ func (j *JSONAdapter) BuildFeed(baseURL string) *model.Feed {
 		// Populate the entry content. content_html is HTML, but content_text
 		// and summary are plain text (JSON Feed 1.1), so they must be escaped
 		// before being stored as HTML, otherwise the sanitizer drops any
-		// markup-like characters they contain.
+		// markup-like characters they contain. Line breaks are converted too,
+		// as browsers would show them as spaces.
 		if contentHTML := strings.TrimSpace(item.ContentHTML); contentHTML != "" {
 			entry.Content = contentHTML
 		} else if contentText := strings.TrimSpace(item.ContentText); contentText != "" {
-			entry.Content = html.EscapeString(contentText)
+			entry.Content = plainTextToHTML(contentText)
 		} else if summary := strings.TrimSpace(item.Summary); summary != "" {
-			entry.Content = html.EscapeString(summary)
+			entry.Content = plainTextToHTML(summary)
 		}
 
 		// Populate the entry date.
@@ -147,12 +148,15 @@ func (j *JSONAdapter) BuildFeed(baseURL string) *model.Feed {
 			entry.Date = time.Now()
 		}
 
-		// Populate the entry author.
-		authorNames := make([]string, 0, len(j.jsonFeed.Authors)+len(item.Authors)+1+1)
-
-		authorNames = appendSorted(authorNames, JSONAuthor.name, j.jsonFeed.Authors...)
+		// Populate the entry author. Per the JSON Feed spec, the authors of
+		// the feed apply only to the items that don't have their own.
+		authorNames := make([]string, 0, len(item.Authors)+1)
 		authorNames = appendSorted(authorNames, JSONAuthor.name, item.Authors...)
-		authorNames = appendSorted(authorNames, JSONAuthor.name, item.Author, j.jsonFeed.Author)
+		authorNames = appendSorted(authorNames, JSONAuthor.name, item.Author)
+		if len(authorNames) == 0 {
+			authorNames = appendSorted(authorNames, JSONAuthor.name, j.jsonFeed.Authors...)
+			authorNames = appendSorted(authorNames, JSONAuthor.name, j.jsonFeed.Author)
+		}
 
 		entry.Author = strings.Join(authorNames, ", ")
 
@@ -223,4 +227,8 @@ func appendSorted[I any, O cmp.Ordered](sorted []O, fn func(I) O, values ...I) [
 	}
 
 	return sorted
+}
+
+func plainTextToHTML(text string) string {
+	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
 }

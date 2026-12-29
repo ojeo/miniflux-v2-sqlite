@@ -645,6 +645,11 @@ func TestURISchemes(t *testing.T) {
 			expected: `<p>This link is <a href="mailto:jsmith@example.com?subject=A%20Test&amp;body=My%20idea%20is%3A%20%0A" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank">valid</a></p>`,
 		},
 		{
+			name:     "nano",
+			input:    `<p>This link is <a href="nano:nano_3wm37qz19zhei7nzscjcopbrbnnachs4p1gnwo5oroi3qonw6inwgoeuufdp?amount=1000">valid</a></p>`,
+			expected: `<p>This link is <a href="nano:nano_3wm37qz19zhei7nzscjcopbrbnnachs4p1gnwo5oroi3qonw6inwgoeuufdp?amount=1000" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank">valid</a></p>`,
+		},
+		{
 			name:     "news-double-slash",
 			input:    `<p>This link is <a href="news://news.server.example/*">valid</a></p>`,
 			expected: `<p>This link is <a href="news://news.server.example/*" rel="noopener noreferrer" referrerpolicy="no-referrer" target="_blank">valid</a></p>`,
@@ -905,23 +910,76 @@ func TestReplaceYoutubeURLWithCustomURL(t *testing.T) {
 	}
 }
 
-func TestVimeoIframeRewriteWithQueryString(t *testing.T) {
-	input := `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0"></iframe>`
-	expected := `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`
-	output := sanitizeHTMLWithDefaultOptions("http://example.org/", input)
-
-	if expected != output {
-		t.Errorf(`Wrong output: %q != %q`, expected, output)
+func TestVimeoIframeRewrite(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "fragment",
+			input:    `<iframe src="https://player.vimeo.com/video/123456#chapter"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?dnt=1#chapter" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "query and fragment",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0#chapter"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0&amp;dnt=1#chapter" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "replace disabled dnt",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?dnt=0&amp;title=0#chapter"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;dnt=1#chapter" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "keep enabled dnt",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;dnt=1"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "remove duplicate dnt values",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?dnt=1&amp;dnt=0&amp;title=0"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "query without fragment",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0&amp;byline=0&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "without query or fragment",
+			input:    `<iframe src="https://player.vimeo.com/video/123456"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "query with semicolons",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?title=0;byline=0#chapter"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?title=0;byline=0&amp;dnt=1#chapter" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "query with invalid escape",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?dnt=0&amp;x=%zz"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?x=%zz&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "bare flags keep their form",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?autoplay&amp;muted"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?autoplay&amp;muted&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
+		{
+			name:     "other parameters keep their encoding",
+			input:    `<iframe src="https://player.vimeo.com/video/123456?h=abc,d:e&amp;dnt=0"></iframe>`,
+			expected: `<iframe src="https://player.vimeo.com/video/123456?h=abc,d:e&amp;dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`,
+		},
 	}
-}
 
-func TestVimeoIframeRewriteWithoutQueryString(t *testing.T) {
-	input := `<iframe src="https://player.vimeo.com/video/123456"></iframe>`
-	expected := `<iframe src="https://player.vimeo.com/video/123456?dnt=1" sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" loading="lazy"></iframe>`
-	output := sanitizeHTMLWithDefaultOptions("http://example.org/", input)
-
-	if expected != output {
-		t.Errorf(`Wrong output: %q != %q`, expected, output)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			output := sanitizeHTMLWithDefaultOptions("http://example.org/", testCase.input)
+			if testCase.expected != output {
+				t.Errorf(`Wrong output: %q != %q`, testCase.expected, output)
+			}
+		})
 	}
 }
 
@@ -1072,5 +1130,59 @@ func TestDeeplyNestedpage(t *testing.T) {
 
 	if output != "" {
 		t.Errorf(`Wrong output: "%s" != "%s"`, "", output)
+	}
+}
+
+func TestCodeAndPreLanguageClass(t *testing.T) {
+	baseURL := "http://example.org/"
+	testCases := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "language class on code",
+			input:    `<pre><code class="language-rust">fn main() {}</code></pre>`,
+			expected: `<pre><code class="language-rust">fn main() {}</code></pre>`,
+		},
+		{
+			name:     "language class on pre",
+			input:    `<pre class="language-go">package main</pre>`,
+			expected: `<pre class="language-go">package main</pre>`,
+		},
+		{
+			name:     "language class with symbols",
+			input:    `<code class="language-c++">int main() {}</code>`,
+			expected: `<code class="language-c++">int main() {}</code>`,
+		},
+		{
+			name:     "other class on code is dropped",
+			input:    `<code class="hljs">fn main() {}</code>`,
+			expected: `<code>fn main() {}</code>`,
+		},
+		{
+			name:     "mixed classes keep only language tokens",
+			input:    `<pre class="hljs language-python line-numbers">print("hi")</pre>`,
+			expected: `<pre class="language-python">print(&#34;hi&#34;)</pre>`,
+		},
+		{
+			name:     "invalid language tokens are dropped",
+			input:    `<code class="language- language-rust! Language-go">fn main() {}</code>`,
+			expected: `<code>fn main() {}</code>`,
+		},
+		{
+			name:     "class on other tags is still dropped",
+			input:    `<p class="language-rust">text</p>`,
+			expected: `<p>text</p>`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			output := sanitizeHTMLWithDefaultOptions(baseURL, tc.input)
+			if tc.expected != output {
+				t.Errorf(`Wrong output for input %q: expected %q, got %q`, tc.input, tc.expected, output)
+			}
+		})
 	}
 }

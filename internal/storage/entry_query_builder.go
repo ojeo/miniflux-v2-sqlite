@@ -25,12 +25,18 @@ type EntryQueryBuilder struct {
 	store           *Storage
 	args            []any
 	conditions      []string
-	sortExpressions []string
+	sortExpressions []entrySortExpression
 	limit           int
 	offset          int
 	fetchEnclosures bool
 	excludeContent  bool
 	searchActive    bool
+}
+
+type entrySortExpression struct {
+	column     string
+	direction  string
+	expression string
 }
 
 // WithEnclosures fetches enclosures for each entry.
@@ -60,7 +66,7 @@ func (e *EntryQueryBuilder) WithSearchQuery(query string) *EntryQueryBuilder {
 
 		// Prepend bm25 ranking as the primary sort expression for
 		// relevance-ordered search results (replaces PostgreSQL ts_rank).
-		e.sortExpressions = append([]string{"bm25(entries_fts)"}, e.sortExpressions...)
+		e.sortExpressions = append([]entrySortExpression{{expression: "bm25(entries_fts)"}}, e.sortExpressions...)
 		e.searchActive = true
 	}
 	return e
@@ -222,21 +228,16 @@ func (e *EntryQueryBuilder) WithShareCodeNotEmpty() *EntryQueryBuilder {
 
 // WithSorting add a sort expression.
 func (e *EntryQueryBuilder) WithSorting(column, direction string) *EntryQueryBuilder {
-	qualified := quoteIdent(column)
-	// SQLite requires table-qualified column names in ORDER BY when multiple
-	// JOINed tables share the same column name (id, language, etc.).
-	// PostgreSQL infers the column from the SELECT list but SQLite does not.
-	switch column {
-	case "id", "language":
-		qualified = "e." + qualified
-	}
 	switch {
 	case strings.EqualFold(direction, "ASC"):
-		e.sortExpressions = append(e.sortExpressions, qualified+" ASC")
+		direction = "ASC"
 	case strings.EqualFold(direction, "DESC"):
-		e.sortExpressions = append(e.sortExpressions, qualified+" DESC")
+		direction = "DESC"
+	default:
+		return e
 	}
 
+	e.sortExpressions = append(e.sortExpressions, entrySortExpression{column: column, direction: direction})
 	return e
 }
 
@@ -338,6 +339,11 @@ func (e *EntryQueryBuilder) GetEntriesWithCount() (model.Entries, int, error) {
 
 // fetchEntries is the shared implementation for GetEntries.
 func (e *EntryQueryBuilder) fetchEntries() (model.Entries, error) {
+	sorting, err := e.buildSorting(false)
+	if err != nil {
+		return nil, err
+	}
+
 	ftsJoin := ""
 	if e.searchActive {
 		ftsJoin = `
@@ -396,7 +402,7 @@ func (e *EntryQueryBuilder) fetchEntries() (model.Entries, error) {
 			icons i ON i.id=fi.icon_id
 		INNER JOIN
 			users u ON u.id=e.user_id
-		WHERE ` + e.buildCondition() + " " + e.buildSorting()
+		WHERE ` + e.buildCondition() + " " + sorting
 
 	rows, err := e.store.reader().Query(query, e.args...)
 	if err != nil {
@@ -417,7 +423,7 @@ func (e *EntryQueryBuilder) fetchEntries() (model.Entries, error) {
 		entry := model.NewEntry()
 
 		var date, createdAt, changedAt, feedCheckedAt model.Time
-	dest := []any{
+		dest := []any{
 			&entry.ID,
 			&entry.UserID,
 			&entry.FeedID,
@@ -468,6 +474,10 @@ func (e *EntryQueryBuilder) fetchEntries() (model.Entries, error) {
 		entry.ChangedAt = changedAt.Time
 		entry.Feed.CheckedAt = feedCheckedAt.Time
 
+		if entry.Tags == nil {
+			entry.Tags = make([]string, 0)
+		}
+
 		if iconID.Valid && externalIconID.Valid && externalIconID.String != "" {
 			entry.Feed.Icon.FeedID = entry.FeedID
 			entry.Feed.Icon.IconID = iconID.Int64
@@ -510,16 +520,29 @@ func (e *EntryQueryBuilder) fetchEntries() (model.Entries, error) {
 
 // GetEntryIDs returns a list of entry IDs that match the condition.
 func (e *EntryQueryBuilder) GetEntryIDs() ([]int64, error) {
+	sorting, err := e.buildSorting(true)
+	if err != nil {
+		return nil, err
+	}
+
+	ftsJoin := ""
+	if e.searchActive {
+		ftsJoin = `
+		INNER JOIN entries_fts ON entries_fts.rowid = e.id`
+	}
+
 	query := `
 		SELECT
 			e.id
 		FROM
-			entries e
+			entries e` + ftsJoin + `
 		LEFT JOIN
 			feeds f
 		ON
 			f.id=e.feed_id
-		WHERE ` + e.buildCondition() + " " + e.buildSorting()
+		LEFT JOIN
+			categories c ON c.id=f.category_id
+		WHERE ` + e.buildCondition() + " " + sorting
 
 	rows, err := e.store.reader().Query(query, e.args...)
 	if err != nil {
@@ -567,11 +590,37 @@ func (e *EntryQueryBuilder) buildCondition() string {
 	return strings.Join(e.conditions, " AND ")
 }
 
-func (e *EntryQueryBuilder) buildSorting() string {
-	var parts string
+func (e *EntryQueryBuilder) buildSorting(entryIDsOnly bool) (string, error) {
+	sortExpressions := make([]string, 0, len(e.sortExpressions))
+	for _, sorting := range e.sortExpressions {
+		if sorting.expression != "" {
+			sortExpressions = append(sortExpressions, sorting.expression)
+			continue
+		}
 
-	if len(e.sortExpressions) > 0 {
-		parts += " ORDER BY " + strings.Join(e.sortExpressions, ", ")
+		column := quoteIdent(sorting.column)
+		if entryIDsOnly {
+			// ID-only queries cannot rely on the SELECT aliases used by GetEntries.
+			switch sorting.column {
+			case "id", "status", "changed_at", "published_at", "created_at", "title", "author":
+				column = `"e".` + column
+			case "category_title":
+				column = `"c"."title"`
+			case "category_id":
+				column = `"f".` + column
+			default:
+				return "", fmt.Errorf("store: invalid entry ID sorting column: %q", sorting.column)
+			}
+		} else if sorting.column == "language" {
+			// e.language and f.language share an output column name in SQLite.
+			column = "e." + column
+		}
+		sortExpressions = append(sortExpressions, column+" "+sorting.direction)
+	}
+
+	var parts string
+	if len(sortExpressions) > 0 {
+		parts += " ORDER BY " + strings.Join(sortExpressions, ", ")
 	}
 
 	if e.limit > 0 {
@@ -582,7 +631,7 @@ func (e *EntryQueryBuilder) buildSorting() string {
 		parts += " OFFSET " + strconv.Itoa(e.offset)
 	}
 
-	return parts
+	return parts, nil
 }
 
 // NewEntryQueryBuilder returns a new EntryQueryBuilder.

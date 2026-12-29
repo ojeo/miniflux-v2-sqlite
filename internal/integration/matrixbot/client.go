@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"miniflux.app/v2/internal/config"
 	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/http/client"
+	"miniflux.app/v2/internal/urllib"
 	"miniflux.app/v2/internal/version"
 )
 
@@ -50,7 +52,7 @@ func (c *Client) DiscoverEndpoints() (*DiscoveryEndpointResponse, error) {
 	defer response.Body.Close()
 
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", endpointURL, response.StatusCode)
+		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", urllib.RedactedURL(endpointURL), response.StatusCode)
 	}
 
 	var discoveryEndpointResponse DiscoveryEndpointResponse
@@ -99,7 +101,7 @@ func (c *Client) Login(homeServerURL, matrixUsername, matrixPassword string) (*L
 	defer response.Body.Close()
 
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", endpointURL, response.StatusCode)
+		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", urllib.RedactedURL(endpointURL), response.StatusCode)
 	}
 
 	var loginResponse LoginResponse
@@ -108,6 +110,37 @@ func (c *Client) Login(homeServerURL, matrixUsername, matrixPassword string) (*L
 	}
 
 	return &loginResponse, nil
+}
+
+// Specs https://spec.matrix.org/v1.8/client-server-api/#post_matrixclientv3logout
+func (c *Client) Logout(homeServerURL, accessToken string) error {
+	endpointURL, err := url.JoinPath(homeServerURL, "/_matrix/client/v3/logout")
+	if err != nil {
+		return fmt.Errorf("matrix: unable to join base URL and path: %w", err)
+	}
+
+	request, err := http.NewRequest(http.MethodPost, endpointURL, strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("matrix: unable to create request: %v", err)
+	}
+
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("User-Agent", "Miniflux/"+version.Version)
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+
+	httpClient := client.NewClientWithOptions(client.Options{Timeout: defaultClientTimeout, BlockPrivateNetworks: !config.Opts.IntegrationAllowPrivateNetworks()})
+	response, err := httpClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("matrix: unable to send request: %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode >= 400 {
+		return fmt.Errorf("matrix: unexpected response from %s status code is %d", urllib.RedactedURL(endpointURL), response.StatusCode)
+	}
+
+	return nil
 }
 
 // Specs https://spec.matrix.org/v1.8/client-server-api/#put_matrixclientv3roomsroomidsendeventtypetxnid
@@ -148,7 +181,7 @@ func (c *Client) SendFormattedTextMessage(homeServerURL, accessToken, roomID, te
 	defer response.Body.Close()
 
 	if response.StatusCode >= 400 {
-		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", endpointURL, response.StatusCode)
+		return nil, fmt.Errorf("matrix: unexpected response from %s status code is %d", urllib.RedactedURL(endpointURL), response.StatusCode)
 	}
 
 	var eventResponse RoomEventResponse

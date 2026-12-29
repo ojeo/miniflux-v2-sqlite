@@ -45,7 +45,6 @@ func (s *Storage) GetNavMetadata(userID int64) (NavMetadata, error) {
 				linkding_enabled = 1 OR
 				linktaco_enabled = 1 OR
 				linkwarden_enabled = 1 OR
-				apprise_enabled = 1 OR
 				shiori_enabled = 1 OR
 				readeck_enabled = 1 OR
 				shaarli_enabled = 1 OR
@@ -55,9 +54,8 @@ func (s *Storage) GetNavMetadata(userID int64) (NavMetadata, error) {
 				raindrop_enabled = 1 OR
 				betula_enabled = 1 OR
 				cubox_enabled = 1 OR
-				discord_enabled = 1 OR
-				slack_enabled = 1 OR
 				archiveorg_enabled = 1
+
 				   )
 			)) AS has_save_entry,
 	`

@@ -20,7 +20,7 @@
         <legend>{{ t "form.prefs.fieldset.authentication_settings" }}</legend>
 
         <label for="form-username">{{ t "form.user.label.username" }}</label>
-        <input type="text" name="username" id="form-username" value="{{ .form.Username }}" autocomplete="username" required>
+        <input type="text" name="username" id="form-username" value="{{ .form.Username }}" autocomplete="username" required{{ if hasAuthProxy }} readonly{{ end }}>
 
         {{ if .hasPassword }}
         <label for="form-current-password">{{ t "form.user.label.current_password" }}</label>
@@ -89,7 +89,12 @@
         </tr>
         {{ range .webAuthnCerts }}
         <tr>
-            <td>{{ .Name }}</td>
+            <td>
+                {{ .Name }}
+                {{ if .CloneWarning }}
+                <div role="alert" class="alert alert-error passkey-warning"><small>{{ t "page.settings.webauthn.clone_warning" }}</small></div>
+                {{ end }}
+            </td>
             <td>{{ elapsed $.user.Timezone .AddedOn }}</td>
             <td>{{ elapsed $.user.Timezone .LastSeenOn }}</td>
             <td>

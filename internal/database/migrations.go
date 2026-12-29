@@ -6,6 +6,9 @@ package database // import "miniflux.app/v2/internal/database"
 import (
 	"database/sql"
 	"fmt"
+	"strings"
+
+	"miniflux.app/v2/internal/crypto"
 )
 
 // schemaVersion is the number of registered migrations. SQLite migrations are
@@ -122,6 +125,8 @@ var migrations = [...]func(tx *sql.Tx) error{
 				ignore_entry_updates integer not null default 0,
 				apprise_service_urls text not null default '',
 				language text not null default '',
+				gotify_enabled integer not null default 0,
+				gotify_token text not null default '',
 				unique (user_id, feed_url),
 				foreign key (user_id) references users(id) on delete cascade,
 				foreign key (category_id) references categories(id) on delete cascade
@@ -222,7 +227,7 @@ var migrations = [...]func(tx *sql.Tx) error{
 				instapaper_password text not null default '',
 				fever_enabled integer not null default 0,
 				fever_username text not null default '',
-				fever_token text not null default '',
+				fever_token_hash blob,
 				wallabag_enabled integer not null default 0,
 				wallabag_url text not null default '',
 				wallabag_client_id text not null default '',
@@ -348,7 +353,7 @@ var migrations = [...]func(tx *sql.Tx) error{
 			`CREATE TABLE api_keys (
 				id integer primary key autoincrement,
 				user_id integer not null,
-				token text not null unique,
+				token_hash blob not null,
 				description text not null,
 				last_used_at text,
 				created_at text not null default (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
@@ -499,6 +504,167 @@ var migrations = [...]func(tx *sql.Tx) error{
 			}
 		}
 
+		return nil
+	},
+	func(tx *sql.Tx) (err error) {
+		// Keep only the SHA-256 digest of each API key, so a copy of the
+		// database is not enough to call the API. Existing keys keep
+		// working because the server hashes the X-Auth-Token header the
+		// same way before looking it up.
+		//
+		// SQLite cannot drop the old token column while it is part of a
+		// UNIQUE constraint, so rebuild the table when it still exists.
+		var hasToken, hasTokenHash int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('api_keys') WHERE name = 'token'`).Scan(&hasToken); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('api_keys') WHERE name = 'token_hash'`).Scan(&hasTokenHash); err != nil {
+			return err
+		}
+		if hasToken > 0 {
+			type apiKeyRow struct {
+				id          int64
+				userID      int64
+				description string
+				lastUsedAt  sql.NullString
+				createdAt   string
+				tokenHash   []byte
+			}
+			rows, err := tx.Query(`SELECT id, user_id, token, description, last_used_at, created_at FROM api_keys`)
+			if err != nil {
+				return err
+			}
+			var keys []apiKeyRow
+			for rows.Next() {
+				var row apiKeyRow
+				var token string
+				if err := rows.Scan(&row.id, &row.userID, &token, &row.description, &row.lastUsedAt, &row.createdAt); err != nil {
+					rows.Close()
+					return err
+				}
+				row.tokenHash = crypto.HashToken(token)
+				keys = append(keys, row)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+
+			if _, err := tx.Exec(`DROP TABLE IF EXISTS api_keys_new`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`CREATE TABLE api_keys_new (
+				id integer primary key autoincrement,
+				user_id integer not null,
+				token_hash blob not null,
+				description text not null,
+				last_used_at text,
+				created_at text not null default (strftime('%Y-%m-%dT%H:%M:%SZ','now')),
+				unique (user_id, description),
+				foreign key (user_id) references users(id) on delete cascade
+			)`); err != nil {
+				return err
+			}
+			for _, row := range keys {
+				if _, err := tx.Exec(`INSERT INTO api_keys_new (id, user_id, token_hash, description, last_used_at, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`, row.id, row.userID, row.tokenHash, row.description, row.lastUsedAt, row.createdAt); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`DROP TABLE api_keys`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`ALTER TABLE api_keys_new RENAME TO api_keys`); err != nil {
+				return err
+			}
+		} else if hasTokenHash == 0 {
+			return fmt.Errorf("sqlite migration: api_keys has neither token nor token_hash")
+		}
+		if _, err := tx.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS api_keys_token_hash_idx ON api_keys(token_hash)`); err != nil {
+			return err
+		}
+		return nil
+	},
+	func(tx *sql.Tx) (err error) {
+		// Keep only the SHA-256 digest of the Fever API key, the
+		// md5(username:password) value that clients send with every
+		// request, so a copy of the database is not enough to call the
+		// Fever API. Existing Fever clients keep working.
+		var hasTokenHash, hasToken int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('integrations') WHERE name = 'fever_token_hash'`).Scan(&hasTokenHash); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('integrations') WHERE name = 'fever_token'`).Scan(&hasToken); err != nil {
+			return err
+		}
+		if hasTokenHash == 0 {
+			if _, err := tx.Exec(`ALTER TABLE integrations ADD COLUMN fever_token_hash blob`); err != nil {
+				return err
+			}
+		}
+		if hasToken > 0 {
+			rows, err := tx.Query(`SELECT user_id, fever_token FROM integrations WHERE fever_token <> ''`)
+			if err != nil {
+				return err
+			}
+			type feverRow struct {
+				userID int64
+				hash   []byte
+			}
+			var feverRows []feverRow
+			for rows.Next() {
+				var userID int64
+				var token string
+				if err := rows.Scan(&userID, &token); err != nil {
+					rows.Close()
+					return err
+				}
+				feverRows = append(feverRows, feverRow{userID: userID, hash: crypto.HashToken(strings.ToLower(token))})
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+			for _, row := range feverRows {
+				if _, err := tx.Exec(`UPDATE integrations SET fever_token_hash=?1 WHERE user_id=?2`, row.hash, row.userID); err != nil {
+					return err
+				}
+			}
+			if _, err := tx.Exec(`ALTER TABLE integrations DROP COLUMN fever_token`); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS integrations_fever_token_hash_idx ON integrations(fever_token_hash)`); err != nil {
+			return err
+		}
+		return nil
+	},
+	func(tx *sql.Tx) (err error) {
+		// Per-feed Gotify is opt-in like ntfy, but feeds of users who already
+		// push to Gotify stay enabled so their notifications keep arriving.
+		columns := []struct {
+			name       string
+			definition string
+		}{
+			{"gotify_enabled", "integer not null default 0"},
+			{"gotify_token", "text not null default ''"},
+		}
+		for _, column := range columns {
+			var count int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('feeds') WHERE name = ?`, column.name).Scan(&count); err != nil {
+				return err
+			}
+			if count > 0 {
+				continue
+			}
+			if _, err := tx.Exec(`ALTER TABLE feeds ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE feeds SET gotify_enabled = 1 WHERE user_id IN (SELECT user_id FROM integrations WHERE gotify_enabled = 1)`); err != nil {
+			return err
+		}
 		return nil
 	},
 }

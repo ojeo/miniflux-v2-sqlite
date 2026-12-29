@@ -42,9 +42,12 @@ func (h *handler) showChooseSubscriptionPage(w http.ResponseWriter, r *http.Requ
 	if validationErr := subscriptionForm.Validate(); validationErr != nil {
 		view.Set("form", subscriptionForm)
 		view.Set("errorMessage", validationErr.Translate(user.Language))
-		response.HTML(w, r, view.Render("add_subscription"))
+		view.HTML(w, r, "add_subscription")
 		return
 	}
+
+	// Update the form as well: it is displayed again with the chosen URL on error.
+	subscriptionForm.Cookie, subscriptionForm.Username, subscriptionForm.Password = subscriptionForm.CredentialsFor(subscriptionForm.URL)
 
 	feed, localizedError := feedHandler.CreateFeed(h.store, user.ID, &model.FeedCreationRequest{
 		CategoryID:                  subscriptionForm.CategoryID,
@@ -70,7 +73,7 @@ func (h *handler) showChooseSubscriptionPage(w http.ResponseWriter, r *http.Requ
 	if localizedError != nil {
 		view.Set("form", subscriptionForm)
 		view.Set("errorMessage", localizedError.Translate(user.Language))
-		response.HTML(w, r, view.Render("add_subscription"))
+		view.HTML(w, r, "add_subscription")
 		return
 	}
 

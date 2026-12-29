@@ -325,3 +325,61 @@
 5. `git add` 前确认 `core.autocrlf`（本仓库已设为 `input`），否则工作区 CRLF 会污染索引，导致 diff 出现整文件改动。
 6. 本记录的冲突表要区分「真冲突」与「未冲突但需方言改写」，后者更易被漏掉。
 
+
+### 2026-12-29 — 合并上游至 `39078c52`
+
+- **合并日期**：2026-12-29
+- **合并提交**：本记录所在的合并提交（`Merge remote-tracking branch 'origin/main'`）
+
+#### 合并的上游版本信息
+
+- **上游起点**：`b31f7867`（fix(urllib): handle RFC 8215 local-use NAT64 prefix in SSRF filter）
+- **上游终点**：`39078c520d6c82d29c5fe8082c6674f7a82e0ef6`（fix(subscription): resolve relative feed links against the redirected URL）
+- **上游范围**：`b31f7867..39078c52`
+- **上游版本/标签**：拉取到新标签 `2.3.4`/`v2.3.4`、`2.3.5`/`v2.3.5`、`2.3.6`/`v2.3.6`、`2.3.7`/`v2.3.7`；终点为 `v2.3.7-15-g39078c52`
+- **上游提交数**：180 个（`355 files changed, 21034 insertions(+), 6892 deletions(-)`）
+
+#### 合并前的本地版本信息
+
+- **合并前本地 HEAD**：`9a100d73a677cbabd7f4e657480548a0ae26774b`（build: record SHA-256 checksums for linux/amd64 release artifacts）
+- **本地版本描述**：`v2.3.3-30-g9a100d73`（本地 fork 无独立版本标签，合并前领先旧上游 22 个提交）
+- **本地分支**：`main`（合并前已建备份分支 `backup/before-upstream-20261229`）
+
+#### 冲突文件（17 个）
+
+| 文件 | 冲突类型 | 处理结论 |
+| --- | --- | --- |
+| `CONTRIBUTING.md` | 文档 | 保留 fork 的 SQLite 开发环境说明，并附加在上游新增的贡献规则句之后 |
+| `Makefile` | 构建 | 保留 fork 的 `PKG_LIST`、`DB_URL := miniflux_test.db` 与 SQLite 清理逻辑；不采用上游的 PostgreSQL `psql` 清理 |
+| `README.md` | 文档 | 保留 fork 的 SQLite Edition 说明与特性列表，补充上游安装说明句 |
+| `go.mod` | 依赖 | 跟随上游版本升级（Go 1.27.0、goquery 1.14.0、brotli 1.3.0、oidc v3.22.0、tdewolff/minify 2.25.0、x/* 最新版等）；**不引入 `github.com/lib/pq`**；保留 `modernc.org/sqlite v1.34.4` 及其全部间接依赖；随后 `go mod tidy` |
+| `go.sum` | 依赖 | 合并两侧条目后以 `go mod tidy` 收敛（已确认不保留 `lib/pq`） |
+| `internal/api/entry_handlers.go` | 上游重构 + fork 功能 | 跟随上游：移除本地 `configureFilters`，改用上游 `entry_query.go` 的 `parseEntryFilters`/`entryFilters.apply`；fork 的 `DISABLE_FULL_TEXT_SEARCH` 检查迁移到 `parseEntryFilters`（`config.Opts != nil` 时校验，避免单测空配置 panic） |
+| `internal/config/options.go` | 配置 | 采用上游 `CLEANUP_REMOVE_SESSIONS_DAYS` 的 ≥1 校验；保留 fork 的 `CLEANUP_VACUUM_FREELIST_PCT`（0–100 校验） |
+| `internal/storage/api_key.go` | 方言 + 安全 | 跟随上游 token 哈希化：按 `token_hash` + `crypto.HashToken(token)` 更新 `last_used_at`；创建时生成 token 并只存哈希；保留 SQLite 占位符、`s.reader()` 与 `model.Time` 扫描 |
+| `internal/storage/entry.go` | 方言 + 上游行为变化 | 合并 `inClauseInt64` 与上游 `ErrEntryNotFound`；`updateEntry` 保留 SQLite `?N` 并加入上游 `IS DISTINCT FROM` 条件（`tags=?10`、`language=?11`），去掉 `RETURNING` 改 `Exec`；`RefreshFeedEntries` 保留 fork 的批量事务/写锁，改用上游 `getEntryIDByHash` 并在更新前设置 `entry.ID`；`EntryShareCode`/`UnshareEntry` 采用上游单语句写法并改为 SQLite 的 `strftime()` 与 `?N` |
+| `internal/storage/entry_query_builder.go` | 方言 + 上游重构 | 排序结构采用上游 `entrySortExpression` 与 `buildSorting(idsOnly)`；保留 fork 的 SQLite `quoteIdent`/`?N`/FTS5 `bm25` 优先排序与 `searchActive` 联表；`GetEntryIDs` 同步加入 FTS join；`buildSorting` 输出格式对齐上游测试（ID-only 用 `"e".` 前缀，非 ID-only 仅 `language` 加 `e.` 前缀防歧义） |
+| `internal/storage/feed.go` | 方言 + 新功能 | 跟随上游新增 per-feed Gotify：`gotify_enabled=?41`、`gotify_token=?42`、`WHERE id=?43 AND user_id=?44`；保留 SQLite `?N` 与原有参数顺序 |
+| `internal/storage/icon.go` | 方言 + 并发修复 | 采用上游 `ON CONFLICT (hash) DO NOTHING` 与回退查询逻辑，占位符统一为 `?1`（含回退查询） |
+| `internal/storage/integration.go` | 方言 + 安全 + 新功能 | `UserByFeverToken` 跟随上游改用 `fever_token_hash` 与 `crypto.HashToken(strings.ToLower(token))`，SQL 保持 `fever_enabled = 1`；`UpdateIntegration` 保留 fork 的 `?1..?126` 全量编号并把 `fever_token` 改为 `fever_token_hash=?10`；`HasSaveEntry` 采用上游移除 apprise/discord/slack 的结果并保留 SQLite `= 1` 写法；移除不再使用的 sha256/subtle 导入 |
+| `internal/storage/nav_metadata.go` | 方言 + 上游变更 | 保留 SQLite `= 1` 写法，并按上游从 `has_save_entry` 条件中移除 apprise/discord/slack |
+| `internal/storage/user.go` | 方言 + 上游重构 | `UpdateUser` 跟随上游不再写 `is_admin`（拆为 `SetUserAdmin`，已改为 `?1/?2`）；`UserByAPIKey` 改为 `api_keys.token_hash = ?1` + `crypto.HashToken(token)`；保留 SQLite `?N` 编号 |
+| `internal/storage/webauthn.go` | 方言 + 并发修复 | 采用上游 `clone_warning = clone_warning OR ?2`，保留 SQLite `strftime()` 与 `?1..?5` |
+| `internal/template/functions.go` | 功能 | 采用上游移除模板 `csp` 函数（迁至 `internal/ui/view`）；保留 fork 的 `fullTextSearchEnabled` |
+
+#### 未冲突但必须做的方言/兼容改写
+
+- `internal/database/migrations.go`：上游追加的 3 个 PostgreSQL 迁移改写为 SQLite 版本并加入初始 schema：
+  - 初始 schema：`feeds` 增加 `gotify_enabled`/`gotify_token`，`integrations.fever_token` 改为 `fever_token_hash blob`，`api_keys.token` 改为 `token_hash blob not null`。
+  - API key 哈希迁移：SQLite 无法 `DROP COLUMN token`（在 UNIQUE 约束中），改为读取旧行 → Go 侧 `crypto.HashToken` → 重建表 `api_keys_new` → 改名 → 建 `api_keys_token_hash_idx`。
+  - Fever token 哈希迁移：`ALTER TABLE integrations ADD COLUMN fever_token_hash blob` → Go 侧 `crypto.HashToken(strings.ToLower(token))` 回填 → `ALTER TABLE ... DROP COLUMN fever_token` → 建索引。
+  - per-feed Gotify 迁移：逐列检查 `pragma_table_info('feeds')` 后单列 `ADD COLUMN`；对已有 `integrations.gotify_enabled=1` 的用户把其 feeds 的 `gotify_enabled` 置 1。
+- `internal/storage/entry_query_builder_test.go`：上游新测试里的 PostgreSQL `ts_rank` 断言改为 SQLite FTS5 `bm25(entries_fts)` 优先排序断言。
+- `internal/locale/translations/sv_SE.json`、`hu_HU.json`：补齐上游新增语言缺失的 fork 独有键 `page.about.sqlite_version`。
+- 全仓非测试 Go 代码复查：无 `$N` 占位符（除 bcrypt 常量与 rewrite 规则 `$1`）、无 `now()`、无 `liq/pq` 导入。
+
+#### 验证结果
+
+- `go build ./...` 通过；`go vet ./...` 通过。
+- `go test ./...`：`api`、`storage`、`database`、`locale`、`template`、`ui/view` 等通过；仅 `internal/config` 的 `TestParseAdminPasswordFileOptionWithEmptyFile` 因 Windows 下测试先 `os.Clearenv()` 导致临时目录回落到 `C:\Windows` 无写权限而失败（环境性、与本次合并无关）。
+- 工具链说明：上游 `go.mod` 要求 `go 1.27.0`，清单中的 `C:\Users\Je\go\go\bin\go.exe` 在 `GOTOOLCHAIN=auto` 下自动下载并使用 Go 1.27.0 工具链。

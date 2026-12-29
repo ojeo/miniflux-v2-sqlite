@@ -212,8 +212,8 @@ func TestCreateBookmark(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var serverURL string
 			if tt.serverResponse != nil {
-				srv := httptest.NewServer(http.HandlerFunc(tt.serverResponse))
-				defer srv.Close()
+				srv := httptest.NewTestServer(t, http.HandlerFunc(tt.serverResponse))
+				srv.Start()
 				serverURL = srv.URL
 			}
 			baseURL := tt.baseURL
@@ -260,6 +260,27 @@ func TestNewClient(t *testing.T) {
 	}
 	if c.onlyURL != onlyURL {
 		t.Errorf("expected onlyURL %v, got %v", onlyURL, c.onlyURL)
+	}
+}
+
+func TestCreateBookmarkErrorDoesNotContainURLPassword(t *testing.T) {
+	configureIntegrationAllowPrivateNetworksOption(t)
+
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	server.Start()
+
+	baseURL := strings.Replace(server.URL, "http://", "http://user:secret-password@", 1)
+	err := NewClient(baseURL, "test-api-key", "", true).CreateBookmark("https://example.org/entry", "title", "content")
+	if err == nil {
+		t.Fatal("expected an error, got nil")
+	}
+	if strings.Contains(err.Error(), "secret-password") {
+		t.Fatalf("expected the error to not contain the password, got %q", err)
+	}
+	if !strings.Contains(err.Error(), "user:xxxxx@") {
+		t.Fatalf("expected the error to contain the redacted URL, got %q", err)
 	}
 }
 

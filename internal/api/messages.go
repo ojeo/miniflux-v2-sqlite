@@ -49,12 +49,24 @@ type entryImportRequest struct {
 	ExternalID  string   `json:"external_id"`
 }
 
+type entryShareResponse struct {
+	ShareCode string `json:"share_code"`
+}
+
 type feedCreationResponse struct {
 	FeedID int64 `json:"feed_id"`
 }
 
 type importFeedsResponse struct {
-	Message string `json:"message"`
+	Message  string              `json:"message"`
+	Created  int                 `json:"created"`
+	Existing int                 `json:"existing"`
+	Skipped  []importSkippedFeed `json:"skipped"`
+}
+
+type importSkippedFeed struct {
+	FeedURL string `json:"feed_url"`
+	Error   string `json:"error"`
 }
 
 type versionResponse struct {

@@ -654,6 +654,28 @@ func TestHTTPClientMaxBodySizeOptionParsing(t *testing.T) {
 	}
 }
 
+func TestHTTPServerMaxBodySizeOptionParsing(t *testing.T) {
+	configParser := NewConfigParser()
+
+	if configParser.options.HTTPServerMaxBodySize() != 15*1024*1024 {
+		t.Fatalf("Expected HTTP_SERVER_MAX_BODY_SIZE to be 15 by default, got %d", configParser.options.HTTPServerMaxBodySize())
+	}
+
+	if err := configParser.parseLines([]string{"HTTP_SERVER_MAX_BODY_SIZE=25"}); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	expectedValue := 25 * 1024 * 1024
+	currentValue := configParser.options.HTTPServerMaxBodySize()
+	if currentValue != int64(expectedValue) {
+		t.Fatalf("Expected HTTP_SERVER_MAX_BODY_SIZE to be %d, got %d", expectedValue, currentValue)
+	}
+
+	if err := configParser.parseLines([]string{"HTTP_SERVER_MAX_BODY_SIZE=0"}); err == nil {
+		t.Fatal("Expected an error for HTTP_SERVER_MAX_BODY_SIZE=0")
+	}
+}
+
 func TestHTTPClientUserAgentOptionParsing(t *testing.T) {
 	configParser := NewConfigParser()
 
@@ -885,8 +907,17 @@ func TestMetricsCollectorOptionParsing(t *testing.T) {
 		t.Fatal("Expected METRICS_COLLECTOR to be enabled")
 	}
 
-	if !configParser.options.HasMetricsCollector() {
-		t.Fatal("Expected HAS_METRICS_COLLECTOR to be enabled")
+	if configParser.options.HasMetricsCollector() != metricsSupported {
+		t.Fatal("Expected HAS_METRICS_COLLECTOR to reflect build-time Prometheus support")
+	}
+
+	err := configParser.options.Validate()
+	if metricsSupported {
+		if err != nil {
+			t.Fatalf("Unexpected validation error: %v", err)
+		}
+	} else if err == nil {
+		t.Fatal("Expected validation error when enabling metrics without Prometheus support")
 	}
 
 	if err := configParser.parseLines([]string{"METRICS_COLLECTOR=0"}); err != nil {
@@ -899,6 +930,9 @@ func TestMetricsCollectorOptionParsing(t *testing.T) {
 
 	if configParser.options.HasMetricsCollector() {
 		t.Fatal("Expected HAS_METRICS_COLLECTOR to be disabled")
+	}
+	if err := configParser.options.Validate(); err != nil {
+		t.Fatalf("Unexpected validation error with metrics disabled: %v", err)
 	}
 }
 
@@ -1251,6 +1285,18 @@ func TestCleanupArchiveReadIntervalOptionParsing(t *testing.T) {
 	if configParser.options.CleanupArchiveReadInterval().Hours() != 24*30 {
 		t.Fatalf("Expected CLEANUP_ARCHIVE_READ_DAYS to be 30 days")
 	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_READ_DAYS=-1"}); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_READ_DAYS=never"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_ARCHIVE_READ_DAYS=never")
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_READ_DAYS=-2"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_ARCHIVE_READ_DAYS=-2")
+	}
 }
 
 func TestCleanupArchiveUnreadIntervalOptionParsing(t *testing.T) {
@@ -1266,6 +1312,18 @@ func TestCleanupArchiveUnreadIntervalOptionParsing(t *testing.T) {
 
 	if configParser.options.CleanupArchiveUnreadInterval().Hours() != 24*90 {
 		t.Fatalf("Expected CLEANUP_ARCHIVE_UNREAD_DAYS to be 90 days")
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_UNREAD_DAYS=-1"}); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_UNREAD_DAYS=never"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_ARCHIVE_UNREAD_DAYS=never")
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_ARCHIVE_UNREAD_DAYS=-2"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_ARCHIVE_UNREAD_DAYS=-2")
 	}
 }
 
@@ -1298,6 +1356,14 @@ func TestCleanupRemoveSessionsIntervalOptionParsing(t *testing.T) {
 
 	if configParser.options.CleanupRemoveSessionsInterval().Hours() != 24*14 {
 		t.Fatalf("Expected CLEANUP_REMOVE_SESSIONS_DAYS to be 14 days")
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_REMOVE_SESSIONS_DAYS=never"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_REMOVE_SESSIONS_DAYS=never")
+	}
+
+	if err := configParser.parseLines([]string{"CLEANUP_REMOVE_SESSIONS_DAYS=0"}); err == nil {
+		t.Fatalf("Expected an error for CLEANUP_REMOVE_SESSIONS_DAYS=0")
 	}
 }
 
@@ -1541,6 +1607,27 @@ func TestMediaCustomProxyURLOptionParsing(t *testing.T) {
 	proxyURL := configParser.options.MediaCustomProxyURL()
 	if proxyURL == nil || proxyURL.String() != "https://proxy.example.com" {
 		t.Fatalf("Expected MEDIA_PROXY_CUSTOM_URL to be 'https://proxy.example.com'")
+	}
+}
+
+func TestMediaProxyHTTPClientProxyOptionParsing(t *testing.T) {
+	configParser := NewConfigParser()
+
+	if configParser.options.MediaProxyHTTPClientProxyURL() != nil {
+		t.Fatal("Expected MEDIA_PROXY_HTTP_CLIENT_PROXY to be nil by default")
+	}
+
+	if err := configParser.parseLines([]string{"MEDIA_PROXY_HTTP_CLIENT_PROXY=http://proxy.example.com:8080"}); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+
+	proxyURL := configParser.options.MediaProxyHTTPClientProxyURL()
+	if proxyURL == nil || proxyURL.String() != "http://proxy.example.com:8080" {
+		t.Fatal("Expected MEDIA_PROXY_HTTP_CLIENT_PROXY to be 'http://proxy.example.com:8080'")
+	}
+
+	if configParser.options.HTTPClientProxyURL() != nil {
+		t.Fatal("Expected HTTP_CLIENT_PROXY to stay unset")
 	}
 }
 

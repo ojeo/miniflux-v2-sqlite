@@ -4,7 +4,6 @@
 package api // import "miniflux.app/v2/internal/api"
 
 import (
-	json_parser "encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -21,8 +20,7 @@ func (h *handler) createCategoryHandler(w http.ResponseWriter, r *http.Request) 
 	userID := request.UserID(r)
 
 	var categoryCreationRequest model.CategoryCreationRequest
-	if err := json_parser.NewDecoder(r.Body).Decode(&categoryCreationRequest); err != nil {
-		response.JSONBadRequest(w, r, err)
+	if !decodeJSONBody(w, r, &categoryCreationRequest) {
 		return
 	}
 
@@ -61,8 +59,7 @@ func (h *handler) updateCategoryHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var categoryModificationRequest model.CategoryModificationRequest
-	if err := json_parser.NewDecoder(r.Body).Decode(&categoryModificationRequest); err != nil {
-		response.JSONBadRequest(w, r, err)
+	if !decodeJSONBody(w, r, &categoryModificationRequest) {
 		return
 	}
 
@@ -170,6 +167,16 @@ func (h *handler) refreshCategoryHandler(w http.ResponseWriter, r *http.Request)
 	categoryID := request.RouteInt64Param(r, "categoryID")
 	if categoryID == 0 {
 		response.JSONBadRequest(w, r, errors.New("invalid category ID"))
+		return
+	}
+
+	exists, err := h.store.CategoryIDExists(userID, categoryID)
+	if err != nil {
+		response.JSONServerError(w, r, err)
+		return
+	}
+	if !exists {
+		response.JSONNotFound(w, r)
 		return
 	}
 

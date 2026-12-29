@@ -4,14 +4,13 @@
 package storage // import "miniflux.app/v2/internal/storage"
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
+	"miniflux.app/v2/internal/crypto"
 	"miniflux.app/v2/internal/model"
 )
 
@@ -31,58 +30,30 @@ func (s *Storage) HasDuplicateGoogleReaderUsername(userID int64, googleReaderUse
 	return result == 1
 }
 
-// UserByFeverToken returns a user by using the Fever API token.
-//
-// Upstream compares SHA-256 digests of the token in SQL to keep the
-// comparison time independent of how much of the token matches. SQLite has no
-// built-in sha256() function (PostgreSQL gets it from pgcrypto), so the token
-// is compared in Go with crypto/subtle instead: the query returns every
-// Fever-enabled token (at most one row per user) and the comparison is done
-// with a constant-time primitive.
+// UserByFeverToken returns the user whose Fever API token, compared case-insensitively, matches the given one.
 func (s *Storage) UserByFeverToken(token string) (*model.User, error) {
 	query := `
 		SELECT
-			users.id, users.username, users.is_admin, users.timezone, integrations.fever_token
+			users.id, users.username, users.is_admin, users.timezone
 		FROM
 			users
 		INNER JOIN
 			integrations ON integrations.user_id=users.id
 		WHERE
-			integrations.fever_enabled = 1
+			integrations.fever_enabled = 1 AND
+			integrations.fever_token_hash=?1
 	`
 
-	rows, err := s.reader().Query(query)
-	if err != nil {
+	var user model.User
+	err := s.reader().QueryRow(query, crypto.HashToken(strings.ToLower(token))).Scan(&user.ID, &user.Username, &user.IsAdmin, &user.Timezone)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("store: unable to fetch user: %v", err)
+	default:
+		return &user, nil
 	}
-	defer rows.Close()
-
-	wantedDigest := sha256.Sum256([]byte(strings.ToLower(token)))
-	var user *model.User
-	for rows.Next() {
-		var candidate model.User
-		var candidateToken string
-		if err := rows.Scan(&candidate.ID, &candidate.Username, &candidate.IsAdmin, &candidate.Timezone, &candidateToken); err != nil {
-			return nil, fmt.Errorf("store: unable to fetch user: %v", err)
-		}
-
-		if candidateToken == "" {
-			continue
-		}
-
-		candidateDigest := sha256.Sum256([]byte(strings.ToLower(candidateToken)))
-		if subtle.ConstantTimeCompare(candidateDigest[:], wantedDigest[:]) == 1 {
-			entry := candidate
-			user = &entry
-			break
-		}
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("store: unable to fetch user: %v", err)
-	}
-
-	return user, nil
 }
 
 // GoogleReaderUserCheckPassword validates the Google Reader hashed password.
@@ -100,6 +71,8 @@ func (s *Storage) GoogleReaderUserCheckPassword(username, password string) error
 
 	err := s.reader().QueryRow(query, username).Scan(&hash)
 	if errors.Is(err, sql.ErrNoRows) {
+		// Perform a dummy bcrypt comparison to avoid leaking whether the Google Reader username exists via response timing.
+		_ = bcrypt.CompareHashAndPassword(dummyBcryptHash, []byte(password))
 		return fmt.Errorf(`store: unable to find this user: %s`, username)
 	} else if err != nil {
 		return fmt.Errorf(`store: unable to fetch user: %v`, err)
@@ -152,7 +125,7 @@ func (s *Storage) Integration(userID int64) (*model.Integration, error) {
 			instapaper_password,
 			fever_enabled,
 			fever_username,
-			fever_token,
+			fever_token_hash,
 			googlereader_enabled,
 			googlereader_username,
 			googlereader_password,
@@ -285,7 +258,7 @@ func (s *Storage) Integration(userID int64) (*model.Integration, error) {
 		&integration.InstapaperPassword,
 		&integration.FeverEnabled,
 		&integration.FeverUsername,
-		&integration.FeverToken,
+		&integration.FeverTokenHash,
 		&integration.GoogleReaderEnabled,
 		&integration.GoogleReaderUsername,
 		&integration.GoogleReaderPassword,
@@ -427,7 +400,7 @@ func (s *Storage) UpdateIntegration(integration *model.Integration) error {
 			instapaper_password=?7,
 			fever_enabled=?8,
 			fever_username=?9,
-			fever_token=?10,
+			fever_token_hash=?10,
 			wallabag_enabled=?11,
 			wallabag_only_url=?12,
 			wallabag_url=?13,
@@ -557,7 +530,7 @@ func (s *Storage) UpdateIntegration(integration *model.Integration) error {
 		integration.InstapaperPassword,
 		integration.FeverEnabled,
 		integration.FeverUsername,
-		integration.FeverToken,
+		integration.FeverTokenHash,
 		integration.WallabagEnabled,
 		integration.WallabagOnlyURL,
 		integration.WallabagURL,
@@ -705,7 +678,6 @@ func (s *Storage) HasSaveEntry(userID int64) (result bool) {
 				linkding_enabled = 1 OR
 				linktaco_enabled = 1 OR
 				linkwarden_enabled = 1 OR
-				apprise_enabled = 1 OR
 				shiori_enabled = 1 OR
 				readeck_enabled = 1 OR
 				shaarli_enabled = 1 OR
@@ -715,9 +687,8 @@ func (s *Storage) HasSaveEntry(userID int64) (result bool) {
 				raindrop_enabled = 1 OR
 				betula_enabled = 1 OR
 				cubox_enabled = 1 OR
-				discord_enabled = 1 OR
-				slack_enabled = 1 OR
 				archiveorg_enabled = 1
+
 			)
 	`
 	if err := s.reader().QueryRow(query, userID).Scan(&result); err != nil {

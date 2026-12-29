@@ -6,7 +6,7 @@ package rewrite // import "miniflux.app/v2/internal/reader/rewrite"
 // List of predefined rewrite rules (alphabetically sorted)
 // domain => rule name
 //
-// See https://miniflux.app/docs/rules.html#rewrite-rules
+// See docs/rules.md#content-rewrite-rules
 var predefinedRules = map[string]string{
 	"abstrusegoose.com":      "add_image_title",
 	"amazingsuperpowers.com": "add_image_title",
@@ -18,6 +18,7 @@ var predefinedRules = map[string]string{
 	"explainxkcd.com":        "add_image_title",
 	"framatube.org":          "nl2br,convert_text_link",
 	"happletea.com":          "add_image_title",
+	"heise.de":               "use_noscript_figure_images",
 	"ilpost.it":              `remove(".art_tag, #audioPlayerArticle, .author-container, .caption, .ilpostShare, .lastRecents, #mc_embed_signup, .outbrain_inread, p:has(.leggi-anche), .youtube-overlay")`,
 	"imogenquest.net":        "add_image_title",
 	"lukesurl.com":           "add_image_title",

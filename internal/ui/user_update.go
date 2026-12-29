@@ -59,7 +59,7 @@ func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
 
 	if validationErr := userForm.ValidateModification(); validationErr != nil {
 		view.Set("errorMessage", validationErr.Translate(loggedUser.Language))
-		response.HTML(w, r, view.Render("edit_user"))
+		view.HTML(w, r, "edit_user")
 		return
 	}
 
@@ -67,14 +67,19 @@ func (h *handler) updateUser(w http.ResponseWriter, r *http.Request) {
 		Username: model.OptionalString(userForm.Username),
 	}
 
-	if validationErr := validator.ValidateUserModification(h.store, selectedUser.ID, userModificationRequest); validationErr != nil {
+	if validationErr := validator.ValidateUserModification(h.store, selectedUser, userModificationRequest); validationErr != nil {
 		view.Set("errorMessage", validationErr.Translate(loggedUser.Language))
-		response.HTML(w, r, view.Render("edit_user"))
+		view.HTML(w, r, "edit_user")
 		return
 	}
 
 	userForm.Merge(selectedUser)
 	if err := h.store.UpdateUser(selectedUser); err != nil {
+		response.HTMLServerError(w, r, err)
+		return
+	}
+
+	if err := h.store.SetUserAdmin(selectedUser.ID, selectedUser.IsAdmin); err != nil {
 		response.HTMLServerError(w, r, err)
 		return
 	}

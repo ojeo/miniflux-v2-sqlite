@@ -21,6 +21,9 @@ import (
 
 const defaultRequestTimeout = 10 * time.Second
 
+// maxResponseBodySize is the maximum size of a response body after decompression.
+const maxResponseBodySize = 1 << 20
+
 // ErrPrivateNetwork is returned when a connection to a private network is blocked.
 var ErrPrivateNetwork = errors.New("client: connection to private network is blocked")
 
@@ -30,10 +33,29 @@ type Options struct {
 	BlockPrivateNetworks bool
 }
 
+// limitedBodyTransport caps the size of response bodies returned by the wrapped transport.
+type limitedBodyTransport struct {
+	transport http.RoundTripper
+}
+
+// RoundTrip executes the request and limits the response body to maxResponseBodySize.
+func (t *limitedBodyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.transport.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+
+	response.Body = http.MaxBytesReader(nil, response.Body, maxResponseBodySize)
+	return response, nil
+}
+
 // NewClientWithOptions creates a new HTTP client with the specified options.
 func NewClientWithOptions(opts Options) *http.Client {
 	if !opts.BlockPrivateNetworks {
-		return &http.Client{Timeout: opts.Timeout}
+		return &http.Client{
+			Timeout:   opts.Timeout,
+			Transport: &limitedBodyTransport{transport: http.DefaultTransport},
+		}
 	}
 
 	dialer := &net.Dialer{
@@ -41,6 +63,8 @@ func NewClientWithOptions(opts Options) *http.Client {
 	}
 
 	transport := &http.Transport{
+		// Most callers create a client per request, so pooled idle connections would leak until the server closes them.
+		DisableKeepAlives: true,
 		// The check is performed at connect time on the actual resolved IP, which eliminates TOCTOU / DNS-rebinding vulnerabilities.
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
@@ -72,17 +96,18 @@ func NewClientWithOptions(opts Options) *http.Client {
 
 	return &http.Client{
 		Timeout:   opts.Timeout,
-		Transport: transport,
+		Transport: &limitedBodyTransport{transport: transport},
 	}
 }
 
 // requestBuilder builds and executes HTTP requests with the builder pattern.
 type requestBuilder struct {
-	err      error
-	endpoint string
-	method   string
-	body     io.Reader
-	headers  http.Header
+	err            error
+	endpoint       string
+	method         string
+	body           io.Reader
+	headers        http.Header
+	secretEndpoint bool
 }
 
 // NewRequestBuilder creates a new request builder for the given endpoint.
@@ -103,6 +128,13 @@ func (r *requestBuilder) WithMethod(method string) *requestBuilder {
 // WithHeader sets a header value.
 func (r *requestBuilder) WithHeader(key, value string) *requestBuilder {
 	r.headers.Set(key, value)
+	return r
+}
+
+// WithSecretEndpoint keeps the path and query of the endpoint out of the
+// returned errors, for endpoints that embed a secret such as a webhook token.
+func (r *requestBuilder) WithSecretEndpoint() *requestBuilder {
+	r.secretEndpoint = true
 	return r
 }
 
@@ -142,7 +174,7 @@ func (r *requestBuilder) Do() (*http.Response, error) {
 	// Content-Length header and lets the client replay the body on redirects.
 	req, err := http.NewRequest(r.method, r.endpoint, r.body)
 	if err != nil {
-		return nil, fmt.Errorf("unable to create request: %w", err)
+		return nil, fmt.Errorf("unable to create request: %w", r.redactURL(err))
 	}
 
 	for key, values := range r.headers {
@@ -160,8 +192,15 @@ func (r *requestBuilder) Do() (*http.Response, error) {
 
 	response, err := NewClientWithOptions(clientOptions).Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("unable to send request: %w", err)
+		return nil, fmt.Errorf("unable to send request: %w", r.redactURL(err))
 	}
 
 	return response, nil
+}
+
+func (r *requestBuilder) redactURL(err error) error {
+	if r.secretEndpoint {
+		return urllib.RedactSecretURLInError(err)
+	}
+	return err
 }

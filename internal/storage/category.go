@@ -14,6 +14,9 @@ import (
 // ErrNoCategory is returned when a user does not have any category.
 var ErrNoCategory = errors.New("store: no category found")
 
+// ErrLastCategory is returned when removing categories would leave a user without any category.
+var ErrLastCategory = errors.New("store: at least 1 category must remain after deletion")
+
 // AnotherCategoryExists checks if another category exists with the same title.
 func (s *Storage) AnotherCategoryExists(userID, categoryID int64, title string) bool {
 	var result int
@@ -251,12 +254,13 @@ func (s *Storage) RemoveCategory(userID, categoryID int64) error {
 
 // RemoveAndReplaceCategoriesByName deletes categories with the given titles and
 // reassigns affected feeds to the user's first remaining category. It returns
-// an error if the deletion would leave the user without any categories.
+// ErrLastCategory if the deletion would leave the user without any categories.
 func (s *Storage) RemoveAndReplaceCategoriesByName(userid int64, titles []string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return errors.New("store: unable to begin transaction")
+		return fmt.Errorf("store: unable to begin transaction: %v", err)
 	}
+	defer tx.Rollback()
 
 	titleParams, titleArgs := inClauseString(2, titles)
 	var count int
@@ -264,12 +268,10 @@ func (s *Storage) RemoveAndReplaceCategoriesByName(userid int64, titles []string
 	countArgs := append([]any{userid}, titleArgs...)
 	err = tx.QueryRow(query, countArgs...).Scan(&count)
 	if err != nil {
-		tx.Rollback()
-		return errors.New("store: unable to retrieve category count")
+		return fmt.Errorf("store: unable to retrieve category count: %v", err)
 	}
 	if count < 1 {
-		tx.Rollback()
-		return errors.New("store: at least 1 category must remain after deletion")
+		return ErrLastCategory
 	}
 
 	query = `
@@ -286,16 +288,18 @@ func (s *Storage) RemoveAndReplaceCategoriesByName(userid int64, titles []string
 	args := append([]any{userid}, titleArgs...)
 	_, err = tx.Exec(query, args...)
 	if err != nil {
-		tx.Rollback()
 		return fmt.Errorf("store: unable to replace categories: %v", err)
 	}
 
 	query = "DELETE FROM categories WHERE user_id = ?1 AND title IN (" + titleParams + ")"
 	_, err = tx.Exec(query, args...)
 	if err != nil {
-		tx.Rollback()
 		return fmt.Errorf("store: unable to delete categories: %v", err)
 	}
-	tx.Commit()
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: unable to commit transaction: %v", err)
+	}
+
 	return nil
 }

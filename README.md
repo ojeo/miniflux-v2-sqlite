@@ -1,10 +1,17 @@
 Miniflux 2
 ==========
 
-Miniflux is a minimalist and opinionated feed reader.
-It's simple, fast, lightweight and super easy to install.
+Miniflux is a minimalist and [opinionated](https://miniflux.app/opinionated.html) feed reader.
+It's simple, fast, lightweight, and easy to install.
 
-Official website: <https://miniflux.app>
+Website: <https://miniflux.app>
+
+<a href="https://miniflux.app/screenshots.html">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://miniflux.app/images/overview-dark.png">
+    <img src="https://miniflux.app/images/overview.png" alt="Miniflux">
+  </picture>
+</a>
 
 > **SQLite Edition**
 >
@@ -52,7 +59,16 @@ Official website: <https://miniflux.app>
 Features
 --------
 
-### Feed Reader
+- Supports RSS, Atom, and JSON Feed. Imports and exports OPML.
+- Removes pixel trackers and tracking parameters. Blocks external JavaScript.
+- Fetches the full content of articles, with custom scraper and rewrite rules.
+- Filters articles with regex rules.
+- Keyboard shortcuts, touch gestures, and a responsive interface. No mobile app needed.
+- 25+ integrations with third-party services, webhooks, and a REST API.
+- Works with mobile apps that support the Fever or Google Reader API.
+- Authentication with passwords, passkeys, OAuth2, OpenID Connect, or a reverse proxy.
+- Single Go binary. Only PostgreSQL is required.
+- Available in 24 languages.
 
 - Supported feed formats: Atom 0.3/1.0, RSS 1.0/2.0, and JSON Feed 1.0/1.1.
 - [OPML](https://en.wikipedia.org/wiki/OPML) file import/export and URL import.
@@ -65,21 +81,15 @@ Features
 - Provides full-text search (powered by SQLite FTS5, can be disabled with `DISABLE_FULL_TEXT_SEARCH=1`).
 - Available in 20 languages: Portuguese (Brazilian), Chinese (Simplified and Traditional), Dutch, English (US), Finnish, French, German, Greek, Hindi, Indonesian, Italian, Japanese, Polish, Romanian, Russian, Taiwanese POJ, Ukrainian, Spanish, and Turkish.
 
-### Privacy and Security
+Try It
+------
 
-- Removes pixel trackers.
-- Strips tracking parameters from URLs (e.g., `utm_source`, `utm_medium`, `utm_campaign`, `fbclid`, etc.).
-- Retrieves original links when feeds are sourced from FeedBurner.
-- Opens external links with attributes `rel="noopener noreferrer" referrerpolicy="no-referrer"` for improved security.
-- Implements the HTTP header `Referrer-Policy: no-referrer` to prevent referrer leakage.
-- Provides a media proxy to avoid tracking and resolve mixed content warnings when using HTTPS.
-- Plays YouTube videos via the privacy-focused domain `youtube-nocookie.com`.
-- Supports alternative YouTube video players such as [Invidious](https://invidio.us).
-- Blocks external JavaScript to prevent tracking and enhance security.
-- Sanitizes external content before rendering it.
-- Enforces a [Content Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP) and a [Trusted Types Policy](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API) to only application JavaScript and blocks inline scripts and styles. 
+```bash
+curl -O https://raw.githubusercontent.com/miniflux/v2/main/contrib/docker-compose/basic.yml
+docker compose -f basic.yml up -d
+```
 
-### Bot Protection Bypass Mechanisms
+Open <http://localhost> and log in with `admin` / `test123`.
 
 - Optionally disable HTTP/2 to mitigate fingerprinting.
 - Allows configuration of a custom user agent.
@@ -151,6 +161,8 @@ Features
 - Has a comprehensive testsuite, with both unit tests and integration tests.
 - Only uses a couple of MB of memory and a negligible amount of CPU, even with several hundreds of feeds.
 - Respects/sends Last-Modified, If-Modified-Since, If-None-Match, Cache-Control, Expires and ETags headers, and has a default polling interval of 1h.
+
+For a real installation, read the [installation instructions](https://miniflux.app/docs/installation.html). Miniflux is available as a Docker image, Debian and RPM packages, and precompiled binaries.
 
 Building
 --------
@@ -226,37 +238,24 @@ Requires [Go](https://go.dev/) and [Docker](https://www.docker.com/) (for images
 Documentation
 -------------
 
-The Miniflux documentation is available here: <https://miniflux.app/docs/> ([Man page](https://miniflux.app/miniflux.1.html))
+- [Installation](https://miniflux.app/docs/installation.html)
+- [Configuration](docs/configuration.md)
+- [Command line usage](docs/cli.md)
+- [Filter, rewrite, and scraper rules](docs/rules.md)
+- [Webhooks](docs/webhooks.md)
+- [Upgrade](https://miniflux.app/docs/upgrade.html)
+- [API](https://miniflux.app/docs/api.html)
+- [All documentation](https://miniflux.app/docs/)
 
-- [Opinionated?](https://miniflux.app/opinionated.html)
-- [Features](https://miniflux.app/features.html)
-- [Requirements](https://miniflux.app/docs/requirements.html)
-- [Installation Instructions](https://miniflux.app/docs/installation.html)
-- [Upgrading to a New Version](https://miniflux.app/docs/upgrade.html)
-- [Configuration](https://miniflux.app/docs/configuration.html)
-- [Command Line Usage](https://miniflux.app/docs/cli.html)
-- [User Interface Usage](https://miniflux.app/docs/ui.html)
-- [Keyboard Shortcuts](https://miniflux.app/docs/keyboard_shortcuts.html)
-- [Integration with External Services](https://miniflux.app/docs/#integrations)
-- [Rewrite and Scraper Rules](https://miniflux.app/docs/rules.html)
-- [API Reference](https://miniflux.app/docs/api.html)
-- [Development](https://miniflux.app/docs/development.html)
-- [Internationalization](https://miniflux.app/docs/i18n.html)
-- [Frequently Asked Questions](https://miniflux.app/faq.html)
+Contributing
+------------
 
-Screenshots
------------
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+Translations are documented in [internal/locale/README.md](internal/locale/README.md).
+To report a security vulnerability, see [SECURITY.md](SECURITY.md).
 
-Default theme:
-
-![Default theme](https://miniflux.app/images/overview.png)
-
-Dark theme when using keyboard navigation:
-
-![Dark theme](https://miniflux.app/images/item-selection-black-theme.png)
-
-Credits
+License
 -------
 
-- Authors: Frédéric Guillot - [List of contributors](https://github.com/miniflux/v2/graphs/contributors)
-- Distributed under Apache 2.0 License
+- Authors: Frédéric Guillot and [contributors](https://github.com/miniflux/v2/graphs/contributors)
+- Distributed under the Apache 2.0 License

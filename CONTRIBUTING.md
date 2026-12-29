@@ -1,25 +1,25 @@
 # Contributing to Miniflux
 
-This document outlines how to contribute effectively to Miniflux.
+Miniflux is a minimalist and opinionated feed reader. The number of features is intentionally limited, and improving existing features is more important than adding new ones. Read [Opinionated?](https://miniflux.app/opinionated.html) before proposing a change.
 
-## Philosophy
+## Questions, Bugs, and Feature Requests
 
-Miniflux follows a **minimalist philosophy**. The feature set is intentionally kept limited to avoid bloatware. Before contributing, please understand that:
+- Use [GitHub Discussions](https://github.com/miniflux/v2/discussions) for questions.
+- Use the [issue templates](https://github.com/miniflux/v2/issues/new/choose) for bug reports and feature requests. Search existing issues first.
+- See [SECURITY.md](SECURITY.md) to report a security vulnerability.
 
-- **Improving existing features takes priority over adding new ones**
-- **Quality over quantity** - well-implemented, focused features are preferred
-- **Simplicity is key** - complex solutions are discouraged in favor of simple, maintainable code
+This is a volunteer project. If you need a feature, consider contributing it.
 
-## Before You Start
+## Development Environment
 
-### Feature Requests
+Requirements:
 
-Before implementing a new feature:
+- Git
+- Go (see [`go.mod`](go.mod) for the version)
+- PostgreSQL
+- Docker, only to build container images and packages
 
-- Check if it aligns with Miniflux's philosophy
-- Consider if the feature could be implemented differently to maintain simplicity
-- Remember that developing software takes significant time, and this is a volunteer-driven project
-- If you need a specific feature, the best approach is to contribute it yourself
+A [dev container](.devcontainer) is available for VS Code and GitHub Codespaces.
 
 ### Bug Reports
 
@@ -70,75 +70,76 @@ make run
 
 ## Development Workflow
 
-### Code Quality
+```bash
+make run
+```
 
-1. **Run the linter:**
-   ```bash
-   make lint
-   ```
-   Requires `staticcheck` and `golangci-lint` to be installed.
+Open <http://127.0.0.1:8080> and log in with `admin` / `test123`. Set `DATABASE_URL` to use another database.
 
-2. **Run unit tests:**
-   ```bash
-   make test
-   ```
+## Tests and Linters
 
-3. **Run integration tests:**
-   ```bash
-   make integration-test
-   make clean-integration-test
-   ```
+| Command | Description |
+| --- | --- |
+| `make test` | Unit tests, with the race detector and coverage |
+| `make lint` | `go vet`, `gofmt`, and [golangci-lint](https://golangci-lint.run/) (must be installed) |
+| `make integration-test` | Integration tests for the storage layer and the REST, Fever, and Google Reader APIs |
+| `make clean-integration-test` | Drop the integration test database |
 
-### Building
+Integration tests require `psql` and a PostgreSQL user `postgres` with the password `postgres`. They use a `miniflux_test` database. You don't need to run Miniflux, the tests start their own server.
 
-- **Current platform:** `make miniflux`
-- **All platforms:** `make build`
-- **Specific platforms:** `make linux-amd64`, `make darwin-arm64`, etc.
-- **Docker image:** `make docker-image`
+The CI also runs the unit tests on macOS and Windows, lints the JavaScript code with JSHint and ESLint, and checks commit messages.
 
-### Cross-Platform Support
+## Building
 
-Miniflux supports multiple architectures. When making changes, ensure compatibility across:
-- Linux (amd64, arm64, armv7, armv6, armv5, riscv64)
-- macOS (amd64, arm64)
-- FreeBSD, OpenBSD, Windows (amd64)
+| Command | Description |
+| --- | --- |
+| `make miniflux` | Binary for the current platform (set `VERSION` to embed a version number) |
+| `make build` | Binaries for all platforms, or one platform with `make linux-arm64`, `make darwin-arm64`, etc. |
+| `make docker-image` | Alpine image, tagged `miniflux/miniflux:dev` (set `DOCKER_IMAGE` to change the name) |
+| `make docker-image-distroless` | Distroless image, tagged `miniflux/miniflux:dev-distroless` |
+| `make docker-images VERSION=x.y.z` | Multi-platform images, built with buildx and pushed to `DOCKER_IMAGE` |
+| `make rpm` | RPM package, built in Docker |
+| `make debian` | Debian package for amd64, built in Docker |
+| `make debian-packages` | Debian packages for all architectures |
+| `make clean` | Remove binaries and packages |
 
-## Pull Request Guidelines
+To build without Prometheus support, use the `noprometheus` build tag: `GOFLAGS=-tags=noprometheus make miniflux`. If you change the metrics code, test both variants with `go test ./...` and `go test -tags noprometheus ./...`.
 
-### What Is Preferred
+## Translations
 
-✅ **Good Pull Requests:**
+Translation files are in [`internal/locale/translations`](internal/locale/translations). See the [translation guide](internal/locale/README.md) to update or add a language.
 
-- Focus on a single issue or feature
-- Include tests for new functionality
-- Maintain or improve performance
-- Follow existing code style and patterns
-- The commit messages follow the [conventional commit format](https://www.conventionalcommits.org/) (e.g., `feat: add new feature`, `fix: resolve bug`)
-- Update documentation when necessary
+## Pull Requests
 
-### What to Avoid
+- One change per pull request. Don't create pull requests that depend on other pull requests.
+- Add tests for new features and bug fixes.
+- Run `make lint` and `make test`. Run `make integration-test` if you changed the storage layer or an API.
+- Follow the existing code style. New Go files must start with the SPDX license header.
+- Update the documentation: the user docs in [`docs`](docs), the API references in `internal/api`, `internal/fever`, and `internal/googlereader`, the translation guide, and the man page `miniflux.1`. A new configuration option or command line flag goes in both `miniflux.1` and `docs/configuration.md` or `docs/cli.md`.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, for example `fix(api): return 404 for unknown feeds`. Allowed types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `security`, `style`, `test`.
+- Describe what changed and why, how you tested it, and link the related issue.
 
-❌ **Pull Requests That Cannot Be Accepted:**
+Things to avoid:
 
-- **Too many changes** - makes review difficult
-- **Breaking changes** - disrupts existing functionality
-- **New bugs or regressions** - reduces software quality
-- **Unnecessary dependencies** - conflicts with minimalist approach
-- **Performance degradation** - slows down the software
-- **Poor-quality code** - hard to maintain
-- **Dependent PRs** - creates review complexity
-- **Radical UI changes** - disrupts user experience
-- **Conflicts with philosophy** - doesn't align with minimalist approach
+- Breaking changes, regressions, and security issues.
+- Unnecessary dependencies.
+- Slowing down the software.
+- Radical changes to the user interface.
+- Changes that don't fit the project's philosophy.
 
-### Pull Request Template
+## AI Tools
 
-When creating a pull request, please include:
+You can use AI tools, but you are responsible for everything you submit: code, tests, documentation, commit messages, issues, and comments. How it was written doesn't matter.
 
-- **Description:** What does this PR do?
-- **Motivation:** Why is this change needed?
-- **Testing:** How was this tested?
-- **Breaking Changes:** Are there any breaking changes?
-- **Related Issues:** Link to any related issues
+- Review and test every line before asking for a review. You must be able to explain every change.
+- Follow the existing code and documentation style.
+- Keep the pull request small and easy to review.
+- Remove unnecessary abstractions, comments that repeat the code, useless tests, and unrelated changes.
+- Write the pull request description yourself. Start with a short summary of what changed and why. If writing it is too much work, the change is probably not worth submitting.
+- For a bug report or a bug fix, explain who is affected and how. Say if the problem happens in practice or is only theoretical. Not every bug is worth fixing.
+- Don't list AI tools as co-authors in commit messages. Only people can be responsible for a change.
+- Don't post unreviewed AI output in issues, discussions, or review comments.
+- To get early feedback on unfinished work, open a draft pull request and say so.
 
 ## Code Style
 
@@ -172,3 +173,5 @@ When creating a pull request, please include:
 - Check the [FAQ](https://miniflux.app/faq.html) for common questions
 - Review the [development documentation](https://miniflux.app/docs/development.html) and [internationalization guide](https://miniflux.app/docs/i18n.html)
 - Look at existing issues and pull requests for examples
+
+Pull requests and issues that don't follow these rules, are too large, or that the author can't explain will be closed without review.

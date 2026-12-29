@@ -4,7 +4,12 @@
 package subscription
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
+
+	"miniflux.app/v2/internal/config"
+	"miniflux.app/v2/internal/reader/fetcher"
 )
 
 func TestFindYoutubeFeed(t *testing.T) {
@@ -123,10 +128,7 @@ func TestParseWebPageWithRssFeed(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -160,10 +162,7 @@ func TestParseWebPageWithAtomFeed(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -197,10 +196,7 @@ func TestParseWebPageWithJSONFeed(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -234,10 +230,7 @@ func TestParseWebPageWithOldJSONFeedMimeType(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -272,10 +265,7 @@ func TestParseWebPageWithJSONFeedWpJsonIgnored(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 0 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -297,10 +287,7 @@ func TestParseWebPageWithRelativeFeedURL(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -319,6 +306,41 @@ func TestParseWebPageWithRelativeFeedURL(t *testing.T) {
 	}
 }
 
+func TestFindSubscriptionsWithRelativeFeedURLAfterRedirect(t *testing.T) {
+	t.Setenv("FETCHER_ALLOW_PRIVATE_NETWORKS", "1")
+
+	previousOptions := config.Opts
+	t.Cleanup(func() { config.Opts = previousOptions })
+
+	var err error
+	config.Opts, err = config.NewConfigParser().ParseEnvironmentVariables()
+	if err != nil {
+		t.Fatalf(`Unable to parse the configuration: %v`, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.Handle("/blog", http.RedirectHandler("/blog/", http.StatusMovedPermanently))
+	mux.HandleFunc("/blog/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<html><head><link href="feed.xml" rel="alternate" type="application/rss+xml"></head></html>`))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	subscriptions, localizedError := NewSubscriptionFinder(fetcher.NewRequestBuilder()).FindSubscriptions(server.URL+"/blog", "", "")
+	if localizedError != nil {
+		t.Fatalf(`Unexpected error: %v`, localizedError.Error())
+	}
+
+	if len(subscriptions) != 1 {
+		t.Fatalf(`Incorrect number of subscriptions returned: %d`, len(subscriptions))
+	}
+
+	if expected := server.URL + "/blog/feed.xml"; subscriptions[0].URL != expected {
+		t.Errorf(`Incorrect subscription URL, got %q, expected %q`, subscriptions[0].URL, expected)
+	}
+}
+
 func TestParseWebPageWithEmptyTitle(t *testing.T) {
 	htmlPage := `
 	<!doctype html>
@@ -334,10 +356,7 @@ func TestParseWebPageWithEmptyTitle(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -372,10 +391,7 @@ func TestParseWebPageWithMultipleFeeds(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 2 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -398,10 +414,7 @@ func TestParseWebPageWithDuplicatedFeeds(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 1 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -435,10 +448,7 @@ func TestParseWebPageWithEmptyFeedURL(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 0 {
 		t.Fatal(`Incorrect number of subscriptions returned`)
@@ -460,10 +470,7 @@ func TestParseWebPageWithNoHref(t *testing.T) {
 		t.Fatalf(`Unable to parse the HTML: %v`, shouldNeverHappenErr)
 	}
 
-	subscriptions, err := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
-	if err != nil {
-		t.Fatalf(`Parsing a correctly formatted HTML page should not return any error: %v`, err)
-	}
+	subscriptions := NewSubscriptionFinder(nil).findSubscriptionsFromWebPage("http://example.org/", doc)
 
 	if len(subscriptions) != 0 {
 		t.Fatal(`Incorrect number of subscriptions returned`)

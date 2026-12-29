@@ -29,7 +29,7 @@ var (
 		"br":         {},
 		"caption":    {},
 		"cite":       {},
-		"code":       {},
+		"code":       {"class"},
 		"dd":         {"id"},
 		"del":        {},
 		"dfn":        {},
@@ -54,7 +54,7 @@ var (
 		"ol":         {"id"},
 		"p":          {},
 		"picture":    {},
-		"pre":        {},
+		"pre":        {"class"},
 		"q":          {"cite"},
 		"rp":         {},
 		"rt":         {},
@@ -345,6 +345,22 @@ func isHidden(n *html.Node) bool {
 	return false
 }
 
+func isLanguageClassToken(token string) bool {
+	suffix, ok := strings.CutPrefix(token, "language-")
+	if !ok || suffix == "" {
+		return false
+	}
+	for _, r := range suffix {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '_' || r == '+' || r == '#' || r == '.' || r == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func isPixelTracker(tagName string, attributes []html.Attribute) bool {
 	if tagName != "img" {
 		return false
@@ -427,10 +443,16 @@ func rewriteIframeURL(link string) string {
 	case "player.vimeo.com":
 		// See https://help.vimeo.com/hc/en-us/articles/12426260232977-About-Player-parameters
 		if strings.HasPrefix(u.Path, "/video/") {
-			if len(u.RawQuery) > 0 {
-				return link + "&dnt=1"
+			// Edit the raw query so the other parameters keep their order and encoding.
+			var params []string
+			for param := range strings.SplitSeq(u.RawQuery, "&") {
+				key, _, _ := strings.Cut(param, "=")
+				if param != "" && key != "dnt" {
+					params = append(params, param)
+				}
 			}
-			return link + "?dnt=1"
+			u.RawQuery = strings.Join(append(params, "dnt=1"), "&")
+			return u.String()
 		}
 	}
 
@@ -507,6 +529,13 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 				}
 			case "srcset":
 				value = sanitizeSrcsetAttr(parsedBaseUrl, value)
+				if value == "" {
+					continue
+				}
+			}
+		case "code", "pre":
+			if attribute.Key == "class" {
+				value = sanitizeCodeClass(value)
 				if value == "" {
 					continue
 				}
@@ -599,6 +628,16 @@ func sanitizeAttributes(parsedBaseUrl *url.URL, tagName string, attributes []htm
 	}
 
 	return strings.TrimLeft(htmlAttrs.String(), " "), true
+}
+
+func sanitizeCodeClass(value string) string {
+	var kept []string
+	for _, token := range strings.Fields(value) {
+		if isLanguageClassToken(token) {
+			kept = append(kept, token)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 func sanitizeSrcsetAttr(parsedBaseURL *url.URL, value string) string {

@@ -40,7 +40,7 @@ func TestGetTranslationDictConcurrency(t *testing.T) {
 	const iterations = 10
 
 	var wg sync.WaitGroup
-	for i := 0; i < iterations; i++ {
+	for range iterations {
 		for language := range AvailableLanguages {
 			wg.Add(1)
 			go func(language string) {
@@ -138,6 +138,7 @@ func TestTranslationFilePluralForms(t *testing.T) {
 		"fr_FR":            2,
 		"gl_ES":            2,
 		"hi_IN":            2,
+		"hu_HU":            2,
 		"id_ID":            1,
 		"it_IT":            2,
 		"ja_JP":            1,
@@ -148,6 +149,7 @@ func TestTranslationFilePluralForms(t *testing.T) {
 		"pt_BR":            2,
 		"ro_RO":            3,
 		"ru_RU":            3,
+		"sv_SE":            2,
 		"tr_TR":            2,
 		"uk_UA":            3,
 		"vi_VN":            1,
