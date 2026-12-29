@@ -1,4 +1,4 @@
 3bff24e85a67a46464c1cfb6f7cced495f5f17210792caf2d21f3cc1b896968b  miniflux-2.3.3-sqlite-image-linux-amd64.tar
 7a3a2f38805c178180591644aa20a7ce7945aa74f35ca61c4212308359d24cfa  miniflux-2.3.3-sqlite-linux-amd64
-98f592870b4c4711c22cc1ce7c168a77973832d72664b7316a105d6f4b272e5a  miniflux-2.3.7-sqlite-linux-amd64
-19e70c05682ab5b1e574d835eb83884a9c3f270d0c01a54fcada06b9620513ae  miniflux-2.3.7-sqlite-image-linux-amd64.tar
+5d64cbaa8a2e185cb13cf97ffedac4b8e963184068b8db0a981c7e3aa8a30e85  miniflux-2.3.7-sqlite-linux-amd64
+1b5d01f7d23b6f13496b09377ad4dfdecc3e6cbea3c1d7cbc2b131bc95ece865  miniflux-2.3.7-sqlite-image-linux-amd64.tar
